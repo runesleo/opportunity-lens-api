@@ -103,6 +103,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
 ## 路线图
 
+先用固定样例验证词表版本、证据缺口和下一步建议。保持无持久化边界，后续评估可选证据引用。
+
 - 把领域词表版本化，并加入 fixture 回归测试。
 - 支持不主动抓取远端内容的签名证据引用。
 - 在不持久化请求正文的前提下增加运行可观测性。

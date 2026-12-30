@@ -126,6 +126,8 @@ See [`REVIEW-codex-pass.md`](REVIEW-codex-pass.md) for the independent release r
 
 ## Roadmap
 
+Check vocabulary versions, evidence gaps and suggested next steps against fixed examples. Preserve the no-persistence boundary when evaluating optional evidence references.
+
 - Add versioned domain vocabularies with fixture-based regression tests.
 - Add optional signed evidence references without fetching remote content.
 - Add deployment observability that preserves the no-persistence boundary.
