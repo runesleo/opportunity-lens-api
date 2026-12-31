@@ -168,20 +168,37 @@ def _ordered(values: Iterable[str], universe: tuple[str, ...]) -> list[str]:
     return [value for value in universe if value in present]
 
 
+def _matches_any(text: str, terms: Iterable[str]) -> bool:
+    """Match case-normalized terms, keeping substring semantics for phrases and non-ASCII text."""
+    for term in terms:
+        if term not in text:
+            continue
+        if not term.isascii() or " " in term:
+            return True
+        # Treat underscores in structured labels and adjacent Chinese characters as separators.
+        if re.search(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", text):
+            return True
+    return False
+
+
 def _evidence_classes(evidence: list[dict[str, Any]]) -> list[str]:
     classes: set[str] = set()
     for row in evidence:
         kind = str(row.get("kind") or "").upper()
         source_id = str(row.get("source_id") or "").lower()
-        if row.get("first_party") is True or "official" in source_id or "OFFICIAL" in kind:
+        if (
+            row.get("first_party") is True
+            or _matches_any(source_id, ("official",))
+            or _matches_any(kind, ("OFFICIAL",))
+        ):
             classes.add("FIRST_PARTY")
-        if any(term in kind for term in ("CODE", "REPO", "RELEASE", "COMMIT")) or "github" in source_id:
+        if _matches_any(kind, ("CODE", "REPO", "RELEASE", "COMMIT")) or _matches_any(source_id, ("github",)):
             classes.add("CODE")
-        if any(term in kind for term in ("ORDERBOOK", "MARKET", "QUOTE", "DATA")):
+        if _matches_any(kind, ("ORDERBOOK", "MARKET", "QUOTE", "DATA")):
             classes.add("MARKET_OR_DATA")
-        if any(term in kind for term in ("PARTNER", "GRANT", "BOUNTY", "CAMPAIGN")):
+        if _matches_any(kind, ("PARTNER", "GRANT", "BOUNTY", "CAMPAIGN")):
             classes.add("COMMERCIAL")
-        if any(term in kind for term in ("PAPER", "RESEARCH", "REPORT")):
+        if _matches_any(kind, ("PAPER", "RESEARCH", "REPORT")):
             classes.add("RESEARCH")
     return sorted(classes) or ["UNKNOWN"]
 
@@ -190,15 +207,15 @@ def build_profile(candidate: dict[str, Any]) -> dict[str, Any]:
     text = " ".join(_flatten(candidate)).lower()
     text = re.sub(r"\s+", " ", text).strip()
     domains = _ordered(
-        (domain for domain, terms in _DOMAIN_TERMS.items() if any(term in text for term in terms)),
+        (domain for domain, terms in _DOMAIN_TERMS.items() if _matches_any(text, terms)),
         DOMAINS,
     ) or ["PRODUCT_BUSINESS_MODEL"]
 
-    inferred_types = {name for name, terms in _TYPE_TERMS.items() if any(term in text for term in terms)}
+    inferred_types = {name for name, terms in _TYPE_TERMS.items() if _matches_any(text, terms)}
     candidate_class = candidate["candidate_class"].upper()
-    if any(term in candidate_class for term in ("TOKEN", "ASSET", "NFT")):
+    if _matches_any(candidate_class, ("TOKEN", "ASSET", "NFT")):
         inferred_types.add("ASSET")
-    if any(term in candidate_class for term in ("PROTOCOL", "MECHANISM")):
+    if _matches_any(candidate_class, ("PROTOCOL", "MECHANISM")):
         inferred_types.add("MECHANISM")
     if "MECHANISM" in inferred_types and "CRYPTO_ONCHAIN" in domains:
         inferred_types.add("PROTOCOL_PRIMITIVE")

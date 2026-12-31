@@ -19,7 +19,7 @@ from app import (  # noqa: E402
     MAX_BODY_BYTES,
     create_server,
 )
-from opportunity_lens import InputError, analyze  # noqa: E402
+from opportunity_lens import InputError, _matches_any, analyze  # noqa: E402
 
 COMMIT = "a" * 40
 SLUG = "runesleo-opportunity-lens"
@@ -61,6 +61,99 @@ def request(
 
 
 class ClassifierTests(unittest.TestCase):
+    def assert_advisory_only(self, result: dict) -> None:
+        common = ("execution_authorized", "capital_effect")
+        flags = {
+            "profile": (*common, "human_notification_authorized"),
+            "validation": (*common, "human_notification_authorized", "actual_routing_enabled"),
+            "safety": (*common, "account_effect", "public_publish_authorized"),
+        }
+        self.assertEqual(result["validation"]["mode"], "ADVISORY_ONLY")
+        self.assertIs(result["safety"]["advisory_only"], True)
+        for section, names in flags.items():
+            for name in names:
+                self.assertIs(result[section][name], False, f"{section}.{name}")
+
+    def test_api_word_boundaries(self) -> None:
+        ordinary = (
+            "Quick review of a local pilot", "Rapid review of a local pilot",
+            "capital", "capability", "therapy", "apiculture", "XAPI", "API2", "2api",
+        )
+        genuine = (
+            "Quick review of a local API pilot", "API", "REST-API", "api/v1", "(API)",
+            "使用Api接口", "Rapid API", "public_api_docs",
+        )
+        for headline in ordinary + genuine:
+            with self.subTest(headline=headline):
+                result = analyze({"headline": headline})
+                has_api = headline in genuine
+                expected = "DATA_CHECK" if has_api else "PUBLIC_RESEARCH"
+                self.assertEqual(result["validation"]["action_type"], expected)
+                self.assertEqual("DATA_INFRA" in result["profile"]["domains"], has_api)
+                self.assertEqual("API" in result["profile"]["innovation_types"], has_api)
+                self.assert_advisory_only(result)
+
+    def test_short_terms_and_literal_phrases(self) -> None:
+        for term, word in (
+            ("bot", "robot"), ("app", "happy"), ("cli", "client"),
+            ("sdk", "mysdk"), ("log", "catalog"), ("on-chain", "non-chain"),
+        ):
+            with self.subTest(term=term):
+                self.assertFalse(_matches_any(word, (term,)))
+                self.assertTrue(_matches_any(f"({term})", (term,)))
+        self.assertTrue(_matches_any("开展市场调研工作", ("市场调研",)))
+        self.assertTrue(_matches_any("smart contracts", ("smart contract",)))
+        result = analyze({"headline": "Smart  contracts"})
+        self.assertIn("PROTOCOL_PRIMITIVE", result["profile"]["innovation_types"])
+
+    def test_embedded_terms_do_not_change_profile(self) -> None:
+        expected = analyze({"headline": "Local pilot"})
+        for word in ("feedback", "coffee", "index", "reagent", "MySDK", "migrant", "toolbox"):
+            with self.subTest(word=word):
+                self.assertEqual(analyze({"headline": word}), expected)
+        result = analyze({
+            "headline": "Local pilot", "why_now": "Rapid review",
+            "candidate_class": "TOKENIZED_PROTOCOLS",
+            "evidence": [{"kind": "UNOFFICIAL_METADATA", "source_id": "unofficial:mygithub"}],
+        })
+        self.assertEqual(result, expected)
+
+    def test_multiple_sources_and_negative_evidence(self) -> None:
+        candidate = {
+            "headline": "Rapid review of a local pilot",
+            "why_now": "Pilot results available",
+            "evidence": [{"source_id": "unofficial:review", "kind": "REPORT", "first_party": False}],
+        }
+        result = analyze(candidate)
+        self.assertEqual(result["profile"]["evidence_classes"], ["RESEARCH"])
+        self.assertEqual(result["profile"]["unknowns"], ["FIRST_PARTY_EVIDENCE_NOT_PRESENT"])
+        self.assertEqual(result["validation"]["action_type"], "PUBLIC_RESEARCH")
+        self.assert_advisory_only(result)
+
+        candidate["evidence"].extend([
+            {"source_id": "official:docs", "kind": "OFFICIAL_DOC"},
+            {"source_id": "github:pilot", "kind": "RELEASE", "note": "No API available"},
+        ])
+        # As before, a negated mention identifies the topic without verifying the claim.
+        combined = analyze(candidate)
+        self.assertEqual(combined["profile"]["evidence_classes"], ["CODE", "FIRST_PARTY", "RESEARCH"])
+        self.assertEqual(combined["profile"]["unknowns"], [])
+        self.assertEqual(combined["profile"]["signal_state"], "READY_FOR_VALIDATION")
+        self.assertEqual(combined["validation"]["action_type"], "DATA_CHECK")
+        self.assert_advisory_only(combined)
+        candidate["evidence"].reverse()
+        self.assertEqual(analyze(candidate), combined)
+
+    def test_structured_labels_keep_underscore_boundaries(self) -> None:
+        result = analyze({
+            "headline": "Local pilot", "candidate_class": "NEW_PROTOCOL",
+            "evidence": [{"kind": "MARKET_QUOTE"}, {"kind": "OFFICIAL_GRANT_TERMS"}],
+        })
+        self.assertIn("MECHANISM", result["profile"]["innovation_types"])
+        self.assertEqual(result["profile"]["evidence_classes"], ["COMMERCIAL", "FIRST_PARTY", "MARKET_OR_DATA"])
+        self.assertEqual(result["validation"]["action_type"], "COMMERCIAL_REVIEW")
+        self.assert_advisory_only(result)
+
     def test_hackathon_routes_to_bounded_commercial_review(self) -> None:
         result = analyze({
             "headline": "X-Agent MCP Hackathon for a deployed AI agent API",
